@@ -14,48 +14,15 @@ env:
 
 jobs:
   check:
-    name: ${{ matrix.check.name }} (${{ matrix.system.name }})
+    name: Checks (${{ matrix.system.name }})
     runs-on: ${{ matrix.system.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
-      # Each check reports by itself, so one failure never hides another.
       fail-fast: false
       matrix:
         system:
           - { name: Linux, runner: ubuntu-24.04 }
           - { name: macOS, runner: macos-15 }
-        check:
-          - name: format
-            run: |
-              cargo fmt --all --check
-              cargo fmt --manifest-path tools/checks/Cargo.toml --check
-          - name: lint
-            run: |
-              cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-              cargo clippy --manifest-path tools/checks/Cargo.toml --all-targets --locked -- -D warnings
-          - name: test
-            run: cargo test --workspace --locked
-          - name: vulnerabilities
-            tools: true
-            run: scripts/check-dependencies.sh advisories
-          - name: licences
-            tools: true
-            run: scripts/check-dependencies.sh licenses
-          - name: layout
-            run: cargo repo-check layout
-          - name: core boundary
-            run: cargo repo-check core
-          - name: terms
-            run: cargo repo-check terms
-          - name: secrets
-            tools: true
-            run: scripts/check-secrets.sh
-          - name: home paths
-            run: cargo repo-check home-paths
-          # Breaks a small stand-in repository in each way and expects a failure.
-          - name: checks catch failures
-            tools: true
-            run: cargo test --manifest-path tools/checks/Cargo.toml --locked -- --include-ignored
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,7 +33,46 @@ jobs:
           rustup toolchain install
           rustc --version | grep --fixed-strings "rustc $(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml) "
       - name: Install pinned tools
-        if: matrix.check.tools
+        id: ready
         run: scripts/install-tools.sh
-      - name: Check
-        run: ${{ matrix.check.run }}
+
+      # Every check runs even if an earlier one failed, so one failure never
+      # hides another. They share a job because macOS machines are scarce.
+      - name: Format
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          cargo fmt --all --check
+          cargo fmt --manifest-path tools/checks/Cargo.toml --check
+      - name: Lint
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: |
+          cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+          cargo clippy --manifest-path tools/checks/Cargo.toml --all-targets --locked -- -D warnings
+      - name: Test
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo test --workspace --locked
+      - name: Vulnerabilities
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: scripts/check-dependencies.sh advisories
+      - name: Licences
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: scripts/check-dependencies.sh licenses
+      - name: Layout
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo repo-check layout
+      - name: Core boundary
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo repo-check core
+      - name: Terms
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo repo-check terms
+      - name: Secrets
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: scripts/check-secrets.sh
+      - name: Home paths
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo repo-check home-paths
+      # Breaks a small stand-in repository in each way and expects a failure.
+      - name: Checks catch failures
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: cargo test --manifest-path tools/checks/Cargo.toml --locked -- --include-ignored
