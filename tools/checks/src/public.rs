@@ -6,12 +6,19 @@
 
 use crate::{Findings, Result};
 use regex::bytes::{Regex, RegexBuilder};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// macOS, Linux and Windows home folders, also inside JSON strings and URLs.
-const HOME_PATH: &str = r"(?m)(?:^|[^A-Za-z0-9_.\-])\\?/(?:Users|home|root)\\?/[A-Za-z0-9_.]|[A-Za-z]:[\\/]{1,4}[Uu]sers[\\/]{1,4}[A-Za-z0-9_.]";
+/// macOS, Linux and Windows home folders, also inside JSON strings, `file:`
+/// addresses and compiler flags such as `-I`. A folder that is only called
+/// `home`, as in `src/home` or a web address, does not match.
+const HOME_PATH: &str = r"(?mx)
+    (?: ^ | [^A-Za-z0-9_.\-] )
+    (?: -{1,2}[A-Za-z]+ | file://[A-Za-z0-9_.\-]+ | /mnt/[a-z] | /var | /System/Volumes/Data )?
+    \\?/ (?: Users | home | root ) \\?/ [A-Za-z0-9_.]
+    | [A-Za-z]: [\\/]{1,4} [Uu]sers [\\/]{1,4} [A-Za-z0-9_.]";
 
 pub fn home_paths(root: &Path) -> Result<Findings> {
     let pattern = Regex::new(HOME_PATH).expect("valid pattern");
@@ -55,24 +62,27 @@ fn scan(root: &Path, rules: &[(String, Regex)]) -> Result<Findings> {
     if git(root, &["rev-parse", "--is-shallow-repository"])? != b"false\n" {
         return Err("the full history is needed: run git fetch --unshallow".into());
     }
-    let mut findings = Findings::new();
-    let mut check = |place: &str, name: &[u8], content: &[u8]| {
+    // A file name may itself be private, so a matching one is never printed.
+    let check_name = |findings: &mut Findings, place: &str, name: &[u8]| {
+        for (rule, _) in rules.iter().filter(|(_, p)| p.is_match(name)) {
+            findings.push(format!("{place}: {rule}, in a file name"));
+        }
+    };
+    let check = |findings: &mut Findings, place: &str, name: &[u8], content: &[u8]| {
+        let private = rules.iter().any(|(_, p)| p.is_match(name));
+        let shown = if private {
+            "(name hidden)".into()
+        } else {
+            String::from_utf8_lossy(name)
+        };
         for (rule, pattern) in rules {
-            // A file name may itself be private, so it is not printed.
-            if pattern.is_match(name) {
-                findings.push(format!("{place}: {rule}, in the file name"));
-            }
             if let Some(hit) = pattern.find(content) {
                 let line = content[..hit.end()].iter().filter(|b| **b == b'\n').count() + 1;
-                let shown = if pattern.is_match(name) {
-                    "".into()
-                } else {
-                    String::from_utf8_lossy(name)
-                };
                 findings.push(format!("{place} {shown}:{line}: {rule}"));
             }
         }
     };
+    let mut findings = Findings::new();
 
     let listed = git(
         root,
@@ -85,30 +95,40 @@ fn scan(root: &Path, rules: &[(String, Regex)]) -> Result<Findings> {
         ],
     )?;
     for name in listed.split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        check_name(&mut findings, "working copy", name);
         let path = root.join(String::from_utf8_lossy(name).as_ref());
         match std::fs::symlink_metadata(&path) {
             // Deleted but not committed yet. History still covers it.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Ok(kind) if kind.is_symlink() => {
                 let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
-                check("working copy", name, target.to_string_lossy().as_bytes());
+                check(
+                    &mut findings,
+                    "working copy",
+                    name,
+                    target.to_string_lossy().as_bytes(),
+                );
             }
             _ => {
                 let content = std::fs::read(&path)
                     .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-                check("working copy", name, &content);
+                check(&mut findings, "working copy", name, &content);
             }
         }
     }
 
+    for (name, commit) in historic_names(root)? {
+        check_name(&mut findings, &format!("history {}", &commit[..12]), &name);
+    }
     for object in history(root)? {
         let place = format!("history {}", &object.id[..12]);
         match object.kind.as_str() {
-            "blob" => check(&place, &object.name, &object.content),
+            "blob" => check(&mut findings, &place, &object.name, &object.content),
             // Skip the headers, which hold the author, and keep the message.
             "commit" => {
                 let message = object.content.windows(2).position(|w| w == b"\n\n");
                 check(
+                    &mut findings,
                     &place,
                     b"commit message",
                     &object.content[message.unwrap_or(0)..],
@@ -127,8 +147,40 @@ struct Object {
     content: Vec<u8>,
 }
 
-/// Every object reachable from HEAD. The same content under two names is
-/// listed by git once, under the first name.
+/// Every file name that any commit reachable from HEAD added, changed or
+/// removed, with the oldest such commit. A renamed file appears under both names.
+fn historic_names(root: &Path) -> Result<BTreeMap<Vec<u8>, String>> {
+    // -m compares a merge with each parent, which git skips by default.
+    let args = [
+        "log",
+        "-z",
+        "-m",
+        "--root",
+        "--no-renames",
+        "--name-only",
+        "--format=commit %H",
+        "HEAD",
+    ];
+    let listed = git(root, &args)?;
+    let mut names = BTreeMap::new();
+    let mut commit = String::new();
+    for entry in listed.split(|b| *b == 0) {
+        let entry = entry.strip_prefix(b"\n").unwrap_or(entry);
+        match entry.strip_prefix(b"commit ") {
+            Some(id) if id.len() >= 40 && id.iter().all(u8::is_ascii_hexdigit) => {
+                commit = String::from_utf8_lossy(id).into_owned();
+            }
+            _ if entry.is_empty() => {}
+            _ => {
+                names.insert(entry.to_vec(), commit.clone());
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// Every object reachable from HEAD. Git lists content that had two names once,
+/// under one of them, so names are checked separately.
 fn history(root: &Path) -> Result<Vec<Object>> {
     let listed = git(root, &["rev-list", "--objects", "HEAD"])?;
     let entries: Vec<(String, Vec<u8>)> = listed

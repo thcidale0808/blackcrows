@@ -169,8 +169,9 @@ pub fn core(root: &Path) -> Result<Findings> {
 }
 
 /// The core is `no_std`, so the compiler refuses the standard library. This
-/// closes the ways around that: naming `std` again, unsafe code, generated
-/// code, and code kept outside `src`.
+/// closes the ways around that: naming `std` again, unsafe code, a build
+/// script, and code kept outside `src`. Macros from other packages are covered
+/// by `dependency`.
 fn core_source(root: &Path, package: &Value) -> Result<Findings> {
     let mut findings = Findings::new();
     let folder = root.join("crates").join(CORE).join("src");
@@ -200,7 +201,8 @@ fn core_source(root: &Path, package: &Value) -> Result<Findings> {
         for three in tokens.windows(3) {
             let line = three[0].1;
             match [&three[0].0, &three[1].0, &three[2].0].map(String::as_str) {
-                ["include", "!", _] => {
+                // Not only `include!`, because `use` can give it another name.
+                ["include", ..] => {
                     findings.push(format!("{place}:{line}: include! is not allowed"));
                 }
                 ["[" | ",", "path", "="] => {
@@ -236,10 +238,12 @@ fn dependency(package: &Value, approved: &Approved) -> Result<Findings> {
     }
     let mut uses = BTreeMap::new();
     for target in list(package, "targets") {
-        let is_lib = list(target, "kind")
-            .iter()
-            .filter_map(Value::as_str)
-            .any(|k| k.ends_with("lib"));
+        let kinds = || list(target, "kind").iter().filter_map(Value::as_str);
+        // Names in the source do not show what generated code will do.
+        if let Some(kind) = kinds().find(|k| matches!(*k, "proc-macro" | "custom-build")) {
+            uses.insert("generated code", (kind.to_owned(), 0));
+        }
+        let is_lib = kinds().any(|k| k.ends_with("lib") || k == "proc-macro");
         if let (true, Some(folder)) = (is_lib, Path::new(text(target, "src_path")).parent()) {
             for file in rust_files(folder)? {
                 uses.extend(capabilities(&tokens(&file)?));
@@ -401,7 +405,8 @@ impl Metadata {
     }
 
     /// Everything reachable through normal dependencies, on every platform.
-    /// Build and test dependencies, and macros, never run with the library.
+    /// This includes macros and what they depend on, because the code they
+    /// write becomes part of the core. Build and test dependencies are left out.
     fn runtime_dependencies(&self, start: &str) -> Vec<&Value> {
         let nodes = list(&self.0["resolve"], "nodes");
         let mut seen = BTreeSet::new();
@@ -411,10 +416,7 @@ impl Metadata {
                 for dep in list(node, "deps") {
                     let runtime = list(dep, "dep_kinds").iter().any(|k| k["kind"].is_null());
                     let id = text(dep, "pkg");
-                    let is_macro = list(self.package(id), "targets")
-                        .iter()
-                        .any(|t| list(t, "kind").iter().any(|k| k == "proc-macro"));
-                    if runtime && !is_macro && seen.insert(id) {
+                    if runtime && seen.insert(id) {
                         waiting.push(id);
                     }
                 }

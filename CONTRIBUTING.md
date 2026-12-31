@@ -57,7 +57,8 @@ The crate is `no_std`, so the compiler refuses most of this. Use `alloc` for
 and checks every runtime dependency, including indirect ones.
 
 To add a runtime dependency to the core, review its source and add an entry to
-`tools/checks/core-dependencies.json`:
+`tools/checks/core-dependencies.json`. This includes macros and what they depend
+on, because the code they write becomes part of the core:
 
 ```json
 [
@@ -72,9 +73,10 @@ To add a runtime dependency to the core, review its source and add an entry to
 
 `accepted` lists the kinds of outside access that the check found in the source
 and that you confirmed are harmless, such as an implementation for an address type
-that opens no connection. Leave it empty if there are none. A new version needs a
-new review. Some packages, such as database drivers and async runtimes, are always
-refused.
+that opens no connection. Leave it empty if there are none. A macro, or a package
+with a build script, also needs `"generated code"`: confirm that the code it writes
+makes no outside calls. A new version needs a new review. Some packages, such as
+database drivers and async runtimes, are always refused.
 
 The check reads names in source code. It cannot prove what a dependency does, so
 the review matters.
@@ -93,6 +95,7 @@ projects. Keep the list in a file **outside** the repository, one name per line:
 cargo repo-check private-names ~/private-names.txt
 ```
 
-It checks files, file names, commit messages and history, and ignores case. It
-reports the line in your list rather than the name. It refuses a list stored
-inside the repository. CI does not run this check, because it has no list.
+It checks files, commit messages and history, including names that files used to
+have, and ignores case. It reports the line in your list rather than the name. It
+refuses a list stored inside the repository. CI does not run this check, because it
+has no list.

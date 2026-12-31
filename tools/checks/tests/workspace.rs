@@ -1,5 +1,5 @@
 //! The crate checks pass on a clean workspace and fail on each broken one. CI
-//! runs the same checks on the real workspace as separate jobs.
+//! runs the same checks on the real workspace as separate steps.
 
 mod support;
 use support::Fixture;
@@ -46,6 +46,11 @@ fn core_source_reaching_outside_fails() {
         ),
         ("raw", "extern crate r#std as s;", "standard library"),
         ("include", "include!(\"../other.rs\");", "include!"),
+        (
+            "include-alias",
+            "use core::include as inc; inc!(\"../other.txt\");",
+            "include!",
+        ),
         ("path", "#[path = \"../other.rs\"] mod other;", "#[path]"),
         (
             "cfg-path",
@@ -169,6 +174,43 @@ fn a_dependency_needs_approval_and_its_outside_calls_need_accepting() {
     copy.fails(&["core"], "helper 1.0.0: file access");
     approve(&copy, "helper", "\"file access\"");
     copy.passes(&["core"]);
+}
+
+/// Without this, a macro could write `std::fs` into the core unseen.
+#[test]
+fn a_macro_dependency_needs_approval_and_its_generated_code_accepting() {
+    let copy = Fixture::new("macro");
+    let manifest = "tools/helper/Cargo.toml";
+    let generator = "generator = { path = \"../generator\" }";
+    stand_in(&copy, "generator", "", "");
+    stand_in(&copy, "helper", "", generator);
+    copy.append(manifest, "[lib]\nproc-macro = true");
+    copy.append(
+        MANIFEST,
+        "[dependencies.helper]\npath = \"../../tools/helper\"",
+    );
+    copy.fails(
+        &["core"],
+        "helper 1.0.0, which is not in core-dependencies.json",
+    );
+    copy.fails(
+        &["core"],
+        "generator 1.0.0, which is not in core-dependencies.json",
+    );
+    copy.replace(manifest, generator, "");
+    approve(&copy, "helper", "");
+    copy.fails(&["core"], "helper 1.0.0: generated code");
+    approve(&copy, "helper", "\"generated code\"");
+    copy.passes(&["core"]);
+}
+
+#[test]
+fn a_dependency_with_a_build_script_needs_its_generated_code_accepting() {
+    let copy = Fixture::new("dependency-build-script");
+    depend_on(&copy, "helper", "");
+    copy.write("tools/helper/build.rs", "fn main() {}");
+    approve(&copy, "helper", "");
+    copy.fails(&["core"], "helper 1.0.0: generated code");
 }
 
 #[test]

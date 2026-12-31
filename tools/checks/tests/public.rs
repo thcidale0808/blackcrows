@@ -2,6 +2,7 @@
 //! time so that this file passes the checks it tests.
 
 mod support;
+use std::path::Path;
 use std::process::Command;
 use support::{Fixture, repository};
 
@@ -16,6 +17,9 @@ fn home_paths_fail() {
         ["see /", "Users/example/notes"].concat(),
         ["\"/", "home/example\""].concat(),
         ["file:///", "home/example"].concat(),
+        ["file://localhost/", "Users/example"].concat(),
+        ["cc -I/", "home/example/include"].concat(),
+        ["/mnt/c/", "Users/example"].concat(),
         ["C:\\", "Users\\example"].concat(),
         ["C:\\\\", "Users\\\\example"].concat(),
     ];
@@ -31,7 +35,7 @@ fn ordinary_paths_pass() {
     let copy = Fixture::new("ordinary");
     copy.write(
         "note.txt",
-        "https://example.com/home/page ~/notes src/home/page.rs /usr/bin/env",
+        "https://example.com/home/page ~/notes src/home/page.rs my-app/home/x /usr/bin/env",
     );
     copy.passes(&["home-paths"]);
 }
@@ -84,6 +88,32 @@ fn private_names_come_from_a_file_outside_the_repository() {
     copy.fails(&args, "empty");
     copy.write("names.list", "example");
     copy.fails(&["private-names", "names.list"], "outside the repository");
+}
+
+/// Renaming is the obvious way to fix a private file name, and it is not enough.
+#[test]
+fn a_private_file_or_folder_name_renamed_later_still_fails() {
+    let list = Path::new(env!("CARGO_TARGET_TMPDIR")).join("renamed.list");
+    let name = ["zyx", "xel"].concat();
+    std::fs::write(&list, &name).unwrap();
+    let args = ["private-names", list.to_str().unwrap()];
+    let old_names = [format!("{name}-notes.txt"), format!("{name}/notes.txt")];
+    for (number, old) in old_names.iter().enumerate() {
+        let copy = Fixture::new(&format!("renamed-{number}"));
+        copy.write(old, "nothing private here");
+        copy.commit("add");
+        copy.git(&["mv", old, "client.txt"]);
+        copy.commit("rename");
+        copy.fails(
+            &args,
+            "private name from line 1 of the list, in a file name",
+        );
+        let (_, output) = copy.check(&args);
+        assert!(
+            output.contains("history") && !output.contains(&name),
+            "{output}"
+        );
+    }
 }
 
 /// Runs a script of the real repository inside a fixture.
