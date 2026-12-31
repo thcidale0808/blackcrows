@@ -1,0 +1,15 @@
+# Used by scripts/check-dependencies.sh. Settings not listed keep their strict defaults.
+[graph]
+all-features = true
+
+[advisories]
+yanked = "deny"
+
+# Licences that can be combined with Apache-2.0. Anything not listed fails.
+[licenses]
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+unused-allowed-license = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

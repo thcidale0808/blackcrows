@@ -1,0 +1,15 @@
+[package]
+name = "blackcrows-core"
+description = "Definitions, states, roles and decisions, with no outside calls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Every runtime dependency needs an entry in tools/checks/core-dependencies.json.
+[dependencies]
+
+[lints]
+workspace = true
