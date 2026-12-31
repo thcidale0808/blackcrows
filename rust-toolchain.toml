@@ -1,0 +1,6 @@
+# The minimum supported Rust version, so everyone builds with it by default.
+# Keep in step with `rust-version` in Cargo.toml; `cargo repo-check layout` compares them.
+[toolchain]
+channel = "1.100.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

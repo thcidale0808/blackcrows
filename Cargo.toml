@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+members = ["crates/blackcrows-core", "crates/blackcrows-engine"]
+# Repository checks are a separate tool, not part of the library.
+exclude = ["tools"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/thcidale0808/blackcrows"
+publish = false
+
+[workspace.dependencies]
+blackcrows-core = { path = "crates/blackcrows-core" }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

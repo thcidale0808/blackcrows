@@ -1,0 +1,3 @@
+# `cargo repo-check <check>` runs the repository's own checks. Run it from the root.
+[alias]
+repo-check = "run --quiet --locked --manifest-path tools/checks/Cargo.toml --"
