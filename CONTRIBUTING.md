@@ -39,8 +39,8 @@ root of the repository.
 The last three need `scripts/install-tools.sh` once. It downloads pinned versions
 of cargo-deny and gitleaks into `target/tools`.
 
-If you change the checks in `tools/checks`, run their tests too. They break a copy
-of the repository in each way and expect the check to fail:
+If you change the checks in `tools/checks`, run their tests too. They break a
+small stand-in repository in each way and expect the check to fail:
 
 ```sh
 cargo test --manifest-path tools/checks/Cargo.toml --locked -- --include-ignored

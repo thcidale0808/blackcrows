@@ -52,7 +52,7 @@ jobs:
             run: scripts/check-secrets.sh
           - name: home paths
             run: cargo repo-check home-paths
-          # Breaks a copy of the repository in each way and expects a failure.
+          # Breaks a small stand-in repository in each way and expects a failure.
           - name: checks catch failures
             tools: true
             run: cargo test --manifest-path tools/checks/Cargo.toml --locked -- --include-ignored

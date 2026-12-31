@@ -3,11 +3,11 @@
 
 mod support;
 use std::process::Command;
-use support::{Copy, repository};
+use support::{Fixture, repository};
 
 #[test]
-fn a_clean_copy_passes() {
-    Copy::new("public-clean").passes(&["home-paths"]);
+fn a_clean_repository_passes() {
+    Fixture::new("public-clean").passes(&["home-paths"]);
 }
 
 #[test]
@@ -20,7 +20,7 @@ fn home_paths_fail() {
         ["C:\\\\", "Users\\\\example"].concat(),
     ];
     for (number, line) in cases.iter().enumerate() {
-        let copy = Copy::new(&format!("home-{number}"));
+        let copy = Fixture::new(&format!("home-{number}"));
         copy.write("note.txt", line);
         copy.fails(&["home-paths"], "note.txt:1: absolute home-folder path");
     }
@@ -28,7 +28,7 @@ fn home_paths_fail() {
 
 #[test]
 fn ordinary_paths_pass() {
-    let copy = Copy::new("ordinary");
+    let copy = Fixture::new("ordinary");
     copy.write(
         "note.txt",
         "https://example.com/home/page ~/notes src/home/page.rs /usr/bin/env",
@@ -38,14 +38,14 @@ fn ordinary_paths_pass() {
 
 #[test]
 fn a_home_path_removed_later_still_fails() {
-    let copy = Copy::new("home-history");
+    let copy = Fixture::new("home-history");
     copy.write("note.txt", &["/", "Users/example"].concat());
     copy.commit("add");
     std::fs::remove_file(copy.0.join("note.txt")).unwrap();
     copy.commit("remove");
     copy.fails(&["home-paths"], "history");
 
-    let copy = Copy::new("home-message");
+    let copy = Fixture::new("home-message");
     copy.git(&[
         "commit",
         "--quiet",
@@ -58,7 +58,7 @@ fn a_home_path_removed_later_still_fails() {
 
 #[test]
 fn private_names_come_from_a_file_outside_the_repository() {
-    let copy = Copy::new("names");
+    let copy = Fixture::new("names");
     let list = copy.0.with_extension("list");
     let name = ["Zyx", "xel Corp"].concat();
     std::fs::write(&list, format!("# made up\n\n{name}\n")).unwrap();
@@ -86,15 +86,15 @@ fn private_names_come_from_a_file_outside_the_repository() {
     copy.fails(&["private-names", "names.list"], "outside the repository");
 }
 
-/// Runs a script of the real repository inside a broken copy.
-fn script(copy: &Copy, name: &str, args: &[&str]) -> (bool, String) {
+/// Runs a script of the real repository inside a fixture.
+fn script(copy: &Fixture, name: &str, args: &[&str]) -> (bool, String) {
     copy.run(Command::new(repository().join("scripts").join(name)).args(args))
 }
 
 #[test]
 #[ignore = "needs scripts/install-tools.sh"]
 fn a_planted_secret_fails_even_after_it_is_removed() {
-    let copy = Copy::new("secret");
+    let copy = Fixture::new("secret");
     let (passed, output) = script(&copy, "check-secrets.sh", &[]);
     assert!(passed, "{output}");
 
@@ -111,7 +111,7 @@ fn a_planted_secret_fails_even_after_it_is_removed() {
 #[test]
 #[ignore = "needs scripts/install-tools.sh and the network"]
 fn a_known_vulnerability_fails() {
-    let copy = Copy::new("vulnerable");
+    let copy = Fixture::new("vulnerable");
     let (passed, output) = script(&copy, "check-dependencies.sh", &["advisories"]);
     assert!(passed, "{output}");
 
@@ -127,7 +127,7 @@ fn a_known_vulnerability_fails() {
 #[test]
 #[ignore = "needs scripts/install-tools.sh"]
 fn a_conflicting_licence_fails() {
-    let copy = Copy::new("licence");
+    let copy = Fixture::new("licence");
     let (passed, output) = script(&copy, "check-dependencies.sh", &["licenses"]);
     assert!(passed, "{output}");
 
@@ -145,7 +145,7 @@ fn a_conflicting_licence_fails() {
     assert!(!passed && output.contains("GPL-3.0-only"), "{output}");
 }
 
-fn lock(copy: &Copy) {
+fn lock(copy: &Fixture) {
     let (passed, output) = copy.run(Command::new(env!("CARGO")).arg("generate-lockfile"));
     assert!(passed, "{output}");
 }

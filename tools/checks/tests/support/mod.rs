@@ -1,4 +1,4 @@
-//! Isolated copies of the repository that a test can break.
+//! Isolated workspaces that a test can break.
 #![allow(dead_code)] // each test file uses a part of this
 
 use std::path::{Path, PathBuf};
@@ -11,27 +11,71 @@ pub fn repository() -> PathBuf {
         .unwrap()
 }
 
-/// A copy of the real workspace in its own git repository, with one commit.
-pub struct Copy(pub PathBuf);
+const WORKSPACE: &str = r#"
+[workspace]
+resolver = "3"
+members = ["crates/blackcrows-core", "crates/blackcrows-engine"]
+exclude = ["tools"]
 
-impl Copy {
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+publish = false
+"#;
+
+const PACKAGE: &str = "
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+";
+
+/// A small workspace with the same shape as the real one, in its own git
+/// repository. It is written here, not copied, so that a mistake in the real
+/// crates fails their own check and not these tests as well.
+pub struct Fixture(pub PathBuf);
+
+impl Fixture {
     pub fn new(name: &str) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        for item in [
-            "Cargo.toml",
-            "Cargo.lock",
+        copy(
+            &repository().join("tools/checks"),
+            &root.join("tools/checks"),
+        );
+        let fixture = Self(root);
+        fixture.write("tools/checks/core-dependencies.json", "[]");
+        fixture.write("Cargo.toml", WORKSPACE);
+        fixture.write(
             "rust-toolchain.toml",
-            "crates",
-            "tools",
-        ] {
-            copy(&repository().join(item), &root.join(item));
-        }
-        let copy = Self(root);
-        copy.git(&["init", "--quiet"]);
-        copy.commit("clean");
-        copy
+            "[toolchain]\nchannel = \"1.100.0\"\n",
+        );
+        let core = format!("[package]\nname = \"blackcrows-core\"{PACKAGE}");
+        fixture.write("crates/blackcrows-core/Cargo.toml", &core);
+        fixture.write(
+            "crates/blackcrows-core/src/lib.rs",
+            "//! Core.\n#![no_std]\n#![forbid(unsafe_code)]\n",
+        );
+        let engine = format!("[package]\nname = \"blackcrows-engine\"{PACKAGE}");
+        fixture.write(
+            "crates/blackcrows-engine/Cargo.toml",
+            &format!("{engine}blackcrows-core = {{ path = \"../blackcrows-core\" }}\n"),
+        );
+        fixture.write("crates/blackcrows-engine/src/lib.rs", "//! Engine.\n");
+        let lock = Command::new(env!("CARGO"))
+            .args(["generate-lockfile", "--offline"])
+            .current_dir(&fixture.0)
+            .status()
+            .unwrap();
+        assert!(lock.success());
+        fixture.git(&["init", "--quiet"]);
+        fixture.commit("clean");
+        fixture
     }
 
     pub fn write(&self, file: &str, content: &str) {

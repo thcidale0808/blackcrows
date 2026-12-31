@@ -1,15 +1,16 @@
-//! The crate checks pass on the real workspace and fail on each broken copy.
+//! The crate checks pass on a clean workspace and fail on each broken one. CI
+//! runs the same checks on the real workspace as separate jobs.
 
 mod support;
-use support::Copy;
+use support::Fixture;
 
 const CORE: &str = "crates/blackcrows-core/src/lib.rs";
 const MANIFEST: &str = "crates/blackcrows-core/Cargo.toml";
 const APPROVED: &str = "tools/checks/core-dependencies.json";
 
 #[test]
-fn the_real_workspace_passes() {
-    let copy = Copy::new("clean");
+fn a_clean_workspace_passes() {
+    let copy = Fixture::new("clean");
     for check in ["layout", "core", "terms"] {
         copy.passes(&[check]);
     }
@@ -53,7 +54,7 @@ fn core_source_reaching_outside_fails() {
         ),
     ];
     for (name, line, because) in cases {
-        let copy = Copy::new(&format!("source-{name}"));
+        let copy = Fixture::new(&format!("source-{name}"));
         copy.append(CORE, line);
         copy.fails(&["core"], because);
     }
@@ -61,7 +62,7 @@ fn core_source_reaching_outside_fails() {
 
 #[test]
 fn a_nested_core_module_is_checked() {
-    let copy = Copy::new("nested");
+    let copy = Fixture::new("nested");
     copy.append(CORE, "mod a;");
     copy.write("crates/blackcrows-core/src/a/mod.rs", "extern crate std;");
     copy.fails(&["core"], "standard library");
@@ -69,7 +70,7 @@ fn a_nested_core_module_is_checked() {
 
 #[test]
 fn comments_and_strings_do_not_count_as_use() {
-    let copy = Copy::new("comments");
+    let copy = Fixture::new("comments");
     copy.append(
         CORE,
         "/* std::fs */ const _A: &str = \"std::fs\"; // std::net",
@@ -83,7 +84,7 @@ fn the_core_must_stay_no_std_and_safe() {
         ("no-std", "#![no_std]"),
         ("safe", "#![forbid(unsafe_code)]"),
     ] {
-        let copy = Copy::new(name);
+        let copy = Fixture::new(name);
         copy.replace(CORE, attribute, "");
         copy.fails(&["core"], attribute);
     }
@@ -91,13 +92,13 @@ fn the_core_must_stay_no_std_and_safe() {
 
 #[test]
 fn the_core_may_not_have_a_build_script() {
-    let copy = Copy::new("build-script");
+    let copy = Fixture::new("build-script");
     copy.write("crates/blackcrows-core/build.rs", "fn main() {}");
     copy.fails(&["core"], "custom-build");
 }
 
 /// Adds an empty stand-in package, so that no test needs the network.
-fn depend_on(copy: &Copy, name: &str, source: &str) {
+fn depend_on(copy: &Fixture, name: &str, source: &str) {
     stand_in(copy, name, source, "");
     copy.append(
         MANIFEST,
@@ -105,7 +106,7 @@ fn depend_on(copy: &Copy, name: &str, source: &str) {
     );
 }
 
-fn stand_in(copy: &Copy, name: &str, source: &str, dependencies: &str) {
+fn stand_in(copy: &Fixture, name: &str, source: &str, dependencies: &str) {
     let manifest = format!(
         "[package]\nname = \"{name}\"\nversion = \"1.0.0\"\n[dependencies]\n{dependencies}"
     );
@@ -113,7 +114,7 @@ fn stand_in(copy: &Copy, name: &str, source: &str, dependencies: &str) {
     copy.write(&format!("tools/{name}/src/lib.rs"), source);
 }
 
-fn approve(copy: &Copy, name: &str, accepted: &str) {
+fn approve(copy: &Fixture, name: &str, accepted: &str) {
     let entry = format!(
         r#"[{{"name":"{name}","version":"1.0.0","reason":"test","accepted":[{accepted}]}}]"#
     );
@@ -132,7 +133,7 @@ fn a_banned_dependency_of_each_kind_fails_even_if_approved() {
         ("libc", "system calls"),
     ];
     for (name, because) in cases {
-        let copy = Copy::new(&format!("dependency-{name}"));
+        let copy = Fixture::new(&format!("dependency-{name}"));
         depend_on(&copy, name, "");
         approve(&copy, name, "");
         copy.fails(&["core"], &format!("{name} 1.0.0: {because}"));
@@ -141,7 +142,7 @@ fn a_banned_dependency_of_each_kind_fails_even_if_approved() {
 
 #[test]
 fn an_indirect_dependency_is_checked() {
-    let copy = Copy::new("indirect");
+    let copy = Fixture::new("indirect");
     stand_in(&copy, "rusqlite", "", "");
     stand_in(&copy, "helper", "", "rusqlite = { path = \"../rusqlite\" }");
     copy.append(
@@ -154,7 +155,7 @@ fn an_indirect_dependency_is_checked() {
 
 #[test]
 fn a_dependency_needs_approval_and_its_outside_calls_need_accepting() {
-    let copy = Copy::new("approval");
+    let copy = Fixture::new("approval");
     depend_on(
         &copy,
         "helper",
@@ -172,7 +173,7 @@ fn a_dependency_needs_approval_and_its_outside_calls_need_accepting() {
 
 #[test]
 fn build_and_test_dependencies_are_not_runtime() {
-    let copy = Copy::new("dev-dependency");
+    let copy = Fixture::new("dev-dependency");
     stand_in(&copy, "rusqlite", "", "");
     copy.append(
         MANIFEST,
@@ -185,7 +186,7 @@ fn build_and_test_dependencies_are_not_runtime() {
 fn layout_changes_fail() {
     let engine = "crates/blackcrows-engine/Cargo.toml";
 
-    let copy = Copy::new("extra-crate");
+    let copy = Fixture::new("extra-crate");
     copy.replace(
         "Cargo.toml",
         "members = [",
@@ -198,16 +199,24 @@ fn layout_changes_fail() {
     copy.write("crates/blackcrows-later/src/lib.rs", "");
     copy.fails(&["layout"], "must contain only");
 
-    let copy = Copy::new("no-core");
-    copy.replace(engine, "blackcrows-core.workspace = true", "");
+    let copy = Fixture::new("no-core");
+    copy.replace(
+        engine,
+        "blackcrows-core = { path = \"../blackcrows-core\" }",
+        "",
+    );
     copy.fails(
         &["layout"],
         "blackcrows-engine must depend on blackcrows-core",
     );
 
     // Cargo refuses the loop when the engine still depends on the core.
-    let copy = Copy::new("reversed");
-    copy.replace(engine, "blackcrows-core.workspace = true", "");
+    let copy = Fixture::new("reversed");
+    copy.replace(
+        engine,
+        "blackcrows-core = { path = \"../blackcrows-core\" }",
+        "",
+    );
     copy.replace(
         MANIFEST,
         "[dependencies]",
@@ -218,11 +227,11 @@ fn layout_changes_fail() {
         "blackcrows-core must not depend on blackcrows-engine",
     );
 
-    let copy = Copy::new("published");
+    let copy = Fixture::new("published");
     copy.replace(engine, "publish.workspace = true", "");
     copy.fails(&["layout"], "publish = false");
 
-    let copy = Copy::new("toolchain");
+    let copy = Fixture::new("toolchain");
     copy.replace(
         "Cargo.toml",
         "rust-version = \"1.100\"",
@@ -237,7 +246,7 @@ fn delivery_terms_fail_in_either_crate() {
         ("core", "struct PullRequest;"),
         ("engine", "// one ticket at a time"),
     ] {
-        let copy = Copy::new(&format!("terms-{package}"));
+        let copy = Fixture::new(&format!("terms-{package}"));
         copy.append(&format!("crates/blackcrows-{package}/src/lib.rs"), line);
         copy.fails(&["terms"], "software-delivery term");
     }
